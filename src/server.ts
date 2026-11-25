@@ -34,6 +34,13 @@ const serveDesktopFonts = serveStatic(path.join(__dirname, "fonts"), {
 const bundledDefinitions = path.join(viaPublicPath, "definitions");
 // Keep the index, hash and device allowlist consistent for this window.
 const catalog = readCatalog(defsFileDir, bundledDefinitions);
+// Keep the vendor-supplied Alice75 profile available after catalog refreshes.
+const alice75Id = 0x36b0 * 65536 + 0x3016;
+if (fs.existsSync(path.join(bundledDefinitions, `v3/${alice75Id}.json`))) {
+  catalog.index.vendorProductIds.v3 = [
+    ...new Set([...catalog.index.vendorProductIds.v3, alice75Id]),
+  ];
+}
 const bundledHash = readLocalJson(
   path.join(bundledDefinitions, "hash.json"),
 )?.value;
@@ -47,9 +54,9 @@ function refreshDefinition(relativePath: string, id: number) {
     path.join(defsFileDir, relativePath),
     new URL(`definitions/${relativePath}`, VIA_BASE_URL),
     id,
-    net.fetch,
+    (input, init) => net.fetch(input instanceof URL ? input.href : input, init),
   )
-    .catch((error) => {
+    .catch((error): undefined => {
       log.warn("Keyboard definition refresh failed", relativePath, error);
       return undefined;
     })
@@ -87,7 +94,7 @@ const requestHandler = async (
 ) => {
   const requestPath = (req.url ?? "/").split("?")[0];
   if (requestPath.startsWith("/desktop-fonts/")) {
-    req.url = req.url.slice("/desktop-fonts".length);
+    req.url = (req.url ?? "").slice("/desktop-fonts".length);
     serveDesktopFonts(req, res, finalhandler(req, res));
     return;
   }

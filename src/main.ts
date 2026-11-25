@@ -12,24 +12,31 @@ import {
 } from "electron";
 import { spawn } from "child_process";
 import path from "path";
-import fs from "fs";
 import process from "process";
 import { refreshCatalog } from "./definitions";
 import log from "electron-log/main";
 import { initMenu } from "./menu";
 import settings from "electron-settings";
-import { updateElectronApp } from "update-electron-app";
 
 const VIA_BASE_URL = "https://usevia.app/";
 const APP_SCHEME = "via-desktop";
 const APP_ORIGIN = `${APP_SCHEME}://index.html`;
 
-let serverPort: number;
+let serverPort: number | undefined;
 let serverProcess: ReturnType<typeof utilityProcess.fork>;
 const previouslyAllowedDevices = new Set<number>();
 let supportedVendorProductIds = new Set<number>();
 let catalogRefresh: Promise<boolean> | undefined;
 const defsFileDir = path.join(app.getPath("sessionData"), "definitions");
+
+const isAppUrl = (value: string) => {
+  try {
+    const url = new URL(value);
+    return url.protocol === `${APP_SCHEME}:` && url.host === "index.html";
+  } catch {
+    return false;
+  }
+};
 
 const getVendorProductId = (vendorId: number, productId: number) =>
   vendorId * 65536 + productId;
@@ -55,7 +62,7 @@ const run = (args: string[], done: () => void): void => {
     "..",
     "Update.exe",
   );
-  log("Spawning `%s` with args `%s`", updateExe, args);
+  log.info("Spawning `%s` with args `%s`", updateExe, args);
 
   spawn(updateExe, args, {
     detached: true,
@@ -111,7 +118,7 @@ const startServer = (): Promise<number> => {
     serverProcess = utilityProcess.fork(path.join(__dirname, "server.js"), [
       defsFileDir,
       VIA_BASE_URL,
-      settings.getSync("onlyLocalDefinitions").toString(),
+      String(settings.getSync("onlyLocalDefinitions")),
     ]);
 
     serverProcess.once(
@@ -133,7 +140,7 @@ const downloadKeyboardDefinitions = (force = false) => {
     defsFileDir,
     VIA_BASE_URL,
     force,
-    net.fetch,
+    (input, init) => net.fetch(input instanceof URL ? input.href : input, init),
   )
     .catch((error) => {
       log.warn(
@@ -157,6 +164,14 @@ const createWindow = async () => {
     minWidth: 1024,
   });
 
+  const windowSession = mainWindow.webContents.session;
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (!isAppUrl(url)) event.preventDefault();
+  });
+  windowSession.setPermissionCheckHandler(
+    (_contents, permission, origin) => permission === "hid" && isAppUrl(origin),
+  );
   const dismissedDevices = new Set<number>();
   let pickerOpen = false;
 
@@ -164,6 +179,8 @@ const createWindow = async () => {
   // or previously approved by the user through the unknown-device picker.
   mainWindow.webContents.session.setDevicePermissionHandler(
     (details: DevicePermissionHandlerHandlerDetails) => {
+      if (details.deviceType !== "hid" || !isAppUrl(details.origin))
+        return false;
       const vendorProductId = getVendorProductId(
         Number(details.device.vendorId),
         Number(details.device.productId),
@@ -253,7 +270,7 @@ const createWindow = async () => {
 
   mainWindow.webContents.session.on("select-hid-device", selectHidDevice);
   mainWindow.on("closed", () => {
-    mainWindow.webContents.session.off("select-hid-device", selectHidDevice);
+    windowSession.off("select-hid-device", selectHidDevice);
   });
 
   const reloadDefinitions = async () => {
@@ -309,7 +326,7 @@ app.whenReady().then(async () => {
 
   // Check if settings exist, if not, create them
   if (!settings.hasSync("onlyLocalDefinitions")) {
-    settings.setSync("onlyLocalDefinitions", false);
+    settings.setSync("onlyLocalDefinitions", true);
   }
   if (!settings.hasSync("allowedUnknownDevices")) {
     settings.setSync("allowedUnknownDevices", []);
@@ -319,18 +336,7 @@ app.whenReady().then(async () => {
   await createWindow();
   void downloadKeyboardDefinitions();
 
-  // Portable Windows packages have no Squirrel installer to run updates.
-  if (
-    process.platform !== "win32" ||
-    fs.existsSync(
-      path.resolve(path.dirname(process.execPath), "..", "Update.exe"),
-    )
-  ) {
-    updateElectronApp({
-      updateInterval: "1 week",
-      logger: log,
-    });
-  }
+  // Local build: no upstream automatic binary updates.
 });
 
 // Quit when all windows are closed, except on macOS. There, it's common

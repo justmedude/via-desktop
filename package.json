@@ -1,18 +1,21 @@
 {
   "name": "via-desktop",
-  "productName": "via-desktop",
+  "productName": "VIA Local",
   "version": "1.0.0",
-  "description": "My Electron application description",
+  "description": "Local Apple Silicon build of VIA Desktop with current VIA configurator",
   "main": ".vite/build/main.js",
   "scripts": {
-    "test": "node -r ts-node/register/transpile-only --test",
+    "test": "TS_NODE_COMPILER_OPTIONS='{\"module\":\"Node16\",\"moduleResolution\":\"node16\"}' node -r ts-node/register/transpile-only --test tests/*.test.cjs",
     "start": "electron-forge start",
     "package": "electron-forge package",
     "make": "electron-forge make",
     "publish": "electron-forge publish",
     "lint": "eslint --ext .ts,.tsx .",
     "prettier": "prettier . --write",
-    "prettier:check": "prettier . --check"
+    "prettier:check": "prettier . --check",
+    "build:frontend": "node scripts/build-frontend.mjs",
+    "typecheck": "tsc --noEmit",
+    "bundle:mac": "vite build --config scripts/vite.macos.config.ts && python3 scripts/package-macos.py"
   },
   "dependencies": {
     "@fontsource/fira-sans": "^5.3.0",
@@ -40,12 +43,12 @@
     "@types/serve-static": "^1.15.7",
     "@typescript-eslint/eslint-plugin": "^5.62.0",
     "@typescript-eslint/parser": "^5.62.0",
-    "electron": "33.0.1",
+    "electron": "^45.5.0",
     "eslint": "^8.57.1",
     "eslint-plugin-import": "^2.31.0",
     "prettier": "^3.3.3",
     "ts-node": "^10.9.2",
-    "typescript": "~4.5.4",
+    "typescript": "5.9.3",
     "vite": "^5.4.9"
   },
   "repository": {

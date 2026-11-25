@@ -11,7 +11,7 @@ import { FuseV1Options, FuseVersion } from "@electron/fuses";
 
 const config: ForgeConfig = {
   packagerConfig: {
-    appBundleId: "dev.cebby.via-desktop",
+    appBundleId: "local.via.desktop",
     asar: true,
     icon: "src/icon",
     extraResource: ["./public"],
@@ -23,7 +23,6 @@ const config: ForgeConfig = {
     }),
     new MakerDMG({
       icon: "src/icon.icns",
-      appPath: "",
     }),
     new MakerRpm({}),
     new MakerDeb({
@@ -34,7 +33,7 @@ const config: ForgeConfig = {
     new MakerZIP({}),
     new MakerFlatpak({
       options: {
-        id: "dev.cebby.via-desktop",
+        id: "local.via.desktop",
         icon: "src/icon.png",
         productName: "VIA Desktop",
         files: [],

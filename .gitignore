@@ -93,3 +93,4 @@ out/
 
 # VIA source code
 public/
+.frontend/
