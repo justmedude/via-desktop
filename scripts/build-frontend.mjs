@@ -39,6 +39,7 @@ edit("src/store/devicesThunks.ts", (s) =>
     "  await dispatch(loadStoredCustomDefinitions());",
   ),
 );
+run("git", ["apply", path.join(root, "scripts/webkit-fonts.patch")]);
 run("npm", ["run", "build:kbs"]);
 fs.copyFileSync(
   path.join(root, "profiles/Alice75.json"),

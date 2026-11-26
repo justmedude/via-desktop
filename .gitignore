@@ -94,3 +94,7 @@ out/
 # VIA source code
 public/
 .frontend/
+
+/public-tauri/
+/src-tauri/target/
+/src-tauri/gen/
