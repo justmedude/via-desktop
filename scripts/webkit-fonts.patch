@@ -1,16 +1,30 @@
 diff --git a/src/components/two-string/unit-key/keycap.tsx b/src/components/two-string/unit-key/keycap.tsx
-index ee7a7ab..ff18f66 100644
+index ee7a7ab..2cf7490 100644
 --- a/src/components/two-string/unit-key/keycap.tsx
 +++ b/src/components/two-string/unit-key/keycap.tsx
-@@ -207,6 +207,7 @@ export const Keycap: React.FC<TwoStringKeycapProps> = React.memo((props) => {
+@@ -207,25 +207,22 @@ export const Keycap: React.FC<TwoStringKeycapProps> = React.memo((props) => {
      }
    }, [
      canvasRef.current,
 +    skipFontCheck,
      textureWidth,
-     label && label.key,
+-    label && label.key,
++    label,
      scale[0],
-@@ -226,6 +227,7 @@ export const Keycap: React.FC<TwoStringKeycapProps> = React.memo((props) => {
+     scale[1],
+     color && color.t,
+     color && color.c,
+     shouldRotate,
+   ]);
+-  useEffect(redraw, [
+-    label && label.key,
+-    skipFontCheck,
+-    color && color.c,
+-    color && color.t,
+-  ]);
++  useEffect(redraw, [redraw]);
+
+   const redrawRef = React.useRef(redraw);
    redrawRef.current = redraw;
    useEffect(() => {
      const handler = () => redrawRef.current();

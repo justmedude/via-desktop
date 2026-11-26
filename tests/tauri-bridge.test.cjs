@@ -2,17 +2,18 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const fs=require('node:fs');
-function setup(){
+function setup(failExchange=false){
  let devices=[{path:'raw-alice',vendorId:14000,productId:12310,productName:'Alice75'}];
  const calls=[];
  const window=new EventTarget();window.__TAURI__={core:{invoke:async(command,args)=>{
    calls.push({command,args});
    if(command==='hid_list') return devices;
+   if(command==='hid_exchange' && failExchange) throw new Error('simulated timeout');
    if(command==='hid_exchange') return [[1,0,11,...Array(29).fill(0)]];
  }}};
  const navigator={};
  vm.runInNewContext(fs.readFileSync(require.resolve('../scripts/tauri-bridge.js'),'utf8'),{window,navigator,EventTarget,Event,DataView,Uint8Array,Map,Set,Blob,console,setInterval:()=>{},setTimeout:()=>{}});
- return {hid:navigator.hid,calls,setDevices:d=>{devices=d}};
+ return {window,hid:navigator.hid,calls,setDevices:d=>{devices=d}};
 }
 test('native devices retain identity and honor VIA filters',async()=>{
  const {hid}=setup();const [a]=await hid.getDevices();const [b]=await hid.getDevices();assert.equal(a,b);
@@ -29,4 +30,15 @@ test('reports use the selected typed-array slice and return input events',async(
 test('unplug removes cached device and emits disconnect',async()=>{
  const {hid,setDevices}=setup();const [d]=await hid.getDevices();await d.open();let removed;
  hid.addEventListener('disconnect',e=>removed=e.device);setDevices([]);assert.equal((await hid.getDevices()).length,0);assert.equal(removed,d);assert.equal(d.opened,false);
+});
+
+test('failed HID exchange marks the device closed for retry',async()=>{
+ const {hid}=setup(true);const [d]=await hid.getDevices();await d.open();
+ await assert.rejects(()=>d.sendReport(0,new Uint8Array(32)),/simulated timeout/);assert.equal(d.opened,false);
+});
+test('native export forwards exact Blob bytes only when closed',async()=>{
+ const {window,calls}=setup();const handle=await window.showSaveFilePicker({suggestedName:'synthetic.layout.json'});
+ const writable=await handle.createWritable();await writable.write(new Blob(['{"test":"synthetic"}']));
+ assert.equal(calls.filter(c=>c.command==='save_file').length,0);await writable.close();
+ const saved=calls.find(c=>c.command==='save_file');assert.equal(saved.args.name,'synthetic.layout.json');assert.equal(Buffer.from(saved.args.bytes).toString(),'{"test":"synthetic"}');
 });

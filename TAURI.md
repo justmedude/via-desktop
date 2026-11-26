@@ -32,7 +32,11 @@ The probe reads VIA protocol version, layer count, and the first 28 keymap bytes
 
 ## Validation
 
-Seven JavaScript tests and one Rust transport test pass. The read-only probe returned protocol 12, four layers, and the expected first-row keycodes. The native window was visually checked after fixing upstream font loading and redraw dependencies; the fixes are recorded in `scripts/webkit-fonts.patch`. No mappings or firmware were changed during verification.
+Nine JavaScript tests and ten Rust tests cover definition caching, HID filtering and framing, disconnects, timeouts, malformed or stale replies, bounded unsolicited reports, and native file exports. Test fixtures are synthetic.
+
+On Alice75, Rust and Electron exported identical layouts. A reversible F12-to-F11 remap was independently read back through Electron, with exactly one key changed. Importing the original backup through Rust and exporting after an app restart reproduced every original field, including macros and encoders. Personal exports and backups are kept outside the repository; only the public vendor hardware definition is bundled.
+
+The WebKit font loading and key-label redraw fixes are recorded in `scripts/webkit-fonts.patch`. Physical keypress output, real USB unplug/replug, sleep/wake, lighting changes, and runtime performance remain unverified.
 
 ## Prototype limits
 

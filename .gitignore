@@ -98,3 +98,8 @@ public/
 /public-tauri/
 /src-tauri/target/
 /src-tauri/gen/
+
+# Personal keyboard data must never be committed.
+*.layout.json
+/private-test-data/
+/backups/

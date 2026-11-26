@@ -170,7 +170,7 @@ const createWindow = async () => {
     if (!isAppUrl(url)) event.preventDefault();
   });
   windowSession.setPermissionCheckHandler(
-    (_contents, permission, origin) => permission === "hid" && isAppUrl(origin),
+    (_contents, permission, origin) => (permission === "hid" || permission === "fileSystem") && isAppUrl(origin),
   );
   const dismissedDevices = new Set<number>();
   let pickerOpen = false;

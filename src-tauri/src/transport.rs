@@ -12,6 +12,60 @@ pub struct Device {
     pub product_id: u16,
     pub product_name: String,
 }
+
+trait ReportIo {
+    fn write_report(&self, data: &[u8]) -> Result<usize, String>;
+    fn read_report(&self, data: &mut [u8], timeout_ms: i32) -> Result<usize, String>;
+}
+impl ReportIo for HidDevice {
+    fn write_report(&self, data: &[u8]) -> Result<usize, String> {
+        self.write(data).map_err(|e| e.to_string())
+    }
+    fn read_report(&self, data: &mut [u8], timeout_ms: i32) -> Result<usize, String> {
+        self.read_timeout(data, timeout_ms)
+            .map_err(|e| e.to_string())
+    }
+}
+fn exchange_reports(
+    io: &impl ReportIo,
+    data: &[u8],
+    timeout: Duration,
+) -> Result<Vec<Vec<u8>>, String> {
+    if data.len() != 32 {
+        return Err("VIA reports must contain exactly 32 bytes".into());
+    }
+    let mut report = [0u8; 33];
+    report[1..].copy_from_slice(data);
+    let written = io.write_report(&report)?;
+    if written != report.len() {
+        return Err(format!("Short HID write: {written}"));
+    }
+    let start = Instant::now();
+    let mut reports = Vec::new();
+    while start.elapsed() < timeout {
+        let mut buffer = [0u8; 64];
+        let count = io.read_report(&mut buffer, 100)?;
+        if count == 0 {
+            continue;
+        }
+        if count != 32 {
+            return Err(format!("Invalid HID response length: {count}"));
+        }
+        let command = buffer[0];
+        if command != data[0] && command != 0xff && command != 0x16 {
+            return Err(format!("Unexpected HID response command: {command:#04x}"));
+        }
+        reports.push(buffer[..count].to_vec());
+        if command == data[0] || command == 0xff {
+            return Ok(reports);
+        }
+        if reports.len() > 32 {
+            return Err("Too many unsolicited reports".into());
+        }
+    }
+    Err("Keyboard response timed out; reconnect the keyboard and retry".into())
+}
+
 pub struct Transport {
     api: HidApi,
     handles: HashMap<String, HidDevice>,
@@ -65,36 +119,11 @@ impl Transport {
             return Err("VIA reports must contain exactly 32 bytes".into());
         }
         self.open(path)?;
-        let result = (|| {
-            let dev = self.handles.get(path).unwrap();
-            let mut report = [0u8; 33];
-            report[1..].copy_from_slice(data);
-            let written = dev.write(&report).map_err(|e| e.to_string())?;
-            if written != report.len() {
-                return Err(format!("Short HID write: {written}"));
-            }
-            let start = Instant::now();
-            let mut reports = Vec::new();
-            while start.elapsed() < Duration::from_millis(1500) {
-                let mut buffer = [0u8; 64];
-                let count = dev
-                    .read_timeout(&mut buffer, 100)
-                    .map_err(|e| e.to_string())?;
-                if count == 0 {
-                    continue;
-                }
-                let message = buffer[..count].to_vec();
-                let reply = message[0] == data[0] || message[0] == 0xff;
-                reports.push(message);
-                if reply {
-                    return Ok(reports);
-                }
-                if reports.len() > 32 {
-                    return Err("Too many unsolicited reports".into());
-                }
-            }
-            Err("Keyboard response timed out; reconnect the keyboard and retry".into())
-        })();
+        let result = exchange_reports(
+            self.handles.get(path).unwrap(),
+            data,
+            Duration::from_millis(1500),
+        );
         if result.is_err() {
             self.close(path)
         }
@@ -124,12 +153,100 @@ pub fn probe() -> Result<serde_json::Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{cell::RefCell, collections::VecDeque};
+    struct Mock {
+        written: RefCell<Vec<Vec<u8>>>,
+        replies: RefCell<VecDeque<Result<Vec<u8>, String>>>,
+        short: bool,
+    }
+    impl Mock {
+        fn new(replies: Vec<Result<Vec<u8>, String>>) -> Self {
+            Self {
+                written: RefCell::new(vec![]),
+                replies: RefCell::new(replies.into()),
+                short: false,
+            }
+        }
+    }
+    impl ReportIo for Mock {
+        fn write_report(&self, data: &[u8]) -> Result<usize, String> {
+            self.written.borrow_mut().push(data.to_vec());
+            Ok(if self.short { 5 } else { data.len() })
+        }
+        fn read_report(&self, data: &mut [u8], _: i32) -> Result<usize, String> {
+            let reply = self
+                .replies
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or(Ok(vec![]))?;
+            data[..reply.len()].copy_from_slice(&reply);
+            Ok(reply.len())
+        }
+    }
+    fn report(command: u8) -> Vec<u8> {
+        let mut r = vec![0; 32];
+        r[0] = command;
+        r
+    }
+    fn run(io: &Mock) -> Result<Vec<Vec<u8>>, String> {
+        exchange_reports(io, &report(1), Duration::from_millis(30))
+    }
     #[test]
-    fn rejects_invalid_report_sizes() {
-        let mut t = Transport::new().unwrap();
-        assert!(t
-            .exchange("not-a-device", &[1])
+    fn invalid_request_never_writes() {
+        let io = Mock::new(vec![]);
+        assert!(exchange_reports(&io, &[1], Duration::ZERO).is_err());
+        assert!(io.written.borrow().is_empty());
+    }
+    #[test]
+    fn frames_report_id_and_payload() {
+        let io = Mock::new(vec![Ok(report(1))]);
+        assert_eq!(run(&io).unwrap(), vec![report(1)]);
+        let writes = io.written.borrow();
+        assert_eq!(writes[0].len(), 33);
+        assert_eq!(writes[0][0], 0);
+        assert_eq!(&writes[0][1..], report(1));
+    }
+    #[test]
+    fn delivers_sync_before_response() {
+        let io = Mock::new(vec![Ok(report(0x16)), Ok(report(1))]);
+        assert_eq!(run(&io).unwrap(), vec![report(0x16), report(1)]);
+    }
+    #[test]
+    fn rejects_short_write() {
+        let mut io = Mock::new(vec![]);
+        io.short = true;
+        assert!(run(&io).unwrap_err().contains("Short HID write"));
+    }
+    #[test]
+    fn rejects_malformed_reply() {
+        let io = Mock::new(vec![Ok(vec![1, 0])]);
+        assert!(run(&io).unwrap_err().contains("response length"));
+    }
+    #[test]
+    fn rejects_stale_command() {
+        let io = Mock::new(vec![Ok(report(5))]);
+        assert!(run(&io).unwrap_err().contains("Unexpected HID response"));
+    }
+    #[test]
+    fn propagates_disconnect() {
+        let io = Mock::new(vec![Err("device disconnected".into())]);
+        assert_eq!(run(&io).unwrap_err(), "device disconnected");
+    }
+    #[test]
+    fn bounds_timeout() {
+        let io = Mock::new(vec![]);
+        assert!(exchange_reports(&io, &report(1), Duration::ZERO)
             .unwrap_err()
-            .contains("32 bytes"));
+            .contains("timed out"));
+    }
+    #[test]
+    fn bounds_unsolicited_reports() {
+        let io = Mock::new(vec![Ok(report(0x16)); 33]);
+        assert!(run(&io).unwrap_err().contains("Too many"));
+    }
+    #[test]
+    fn preserves_unsupported_command_reply() {
+        let io = Mock::new(vec![Ok(report(0xff))]);
+        assert_eq!(run(&io).unwrap()[0][0], 0xff);
     }
 }
